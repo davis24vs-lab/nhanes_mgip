@@ -5,8 +5,8 @@
 # Purpose:  Parse NCHS 2019 Linked Mortality Files, merge NHANES 1999-2004
 #           demographics, SSMGMS mass spectrometry data, and clinical/lab
 #           covariates; apply NCHS 6-year MEC weights, 1999-2000 IDMS creatinine
-#           calibration, CKD-EPI 2021 eGFR, stabilized IPW for surplus-serum
-#           availability, and all locked v5 exposure definitions.
+#           calibration, CKD-EPI 2021 eGFR, and all locked v5 exposure
+#           definitions. (Unified stabilized IPW is computed in R/06.)
 # Output:   data/clean_phase1.rds, data/analytic_full.rds
 # ==============================================================================
 
@@ -259,24 +259,6 @@ df <- df1 %>%
   )
 
 # 5. Stabilized IPW for surplus-serum availability (MEC-examined >= 40y)
-mec40 <- df %>% filter(RIDSTATR == 2, RIDAGEYR >= 40, wt_mec_6yr > 0)
-ipw_mod <- glm(
-  has_ms ~ RIDAGEYR + sex + race + cycle + edu,
-  data   = mec40,
-  family = binomial()
-)
-p_marg <- mean(mec40$has_ms)
-mec40$p_hat <- predict(ipw_mod, newdata = mec40, type = "response")
-mec40$ipw_factor <- ifelse(mec40$has_ms, p_marg / mec40$p_hat, NA_real_)
-
-# Trim extreme IPW factors at 1st/99th percentiles (standard practice)
-q_ipw <- quantile(mec40$ipw_factor, c(0.01, 0.99), na.rm = TRUE)
-mec40$ipw_factor <- pmin(pmax(mec40$ipw_factor, q_ipw[1]), q_ipw[2])
-
-df <- df %>%
-  left_join(select(mec40, SEQN, cycle, ipw_factor), by = c("SEQN", "cycle")) %>%
-  mutate(wt_ipw_6yr = if_else(!is.na(ipw_factor), wt_mec_6yr * ipw_factor, wt_mec_6yr))
-
 
 
 # Add locked v5 exposure partitions, concentration bins, and renal FLC strata

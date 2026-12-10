@@ -280,7 +280,7 @@ pS2 <- ggplot(f2_c, aes(x = HR, y = label, color = grp)) +
   scale_color_manual(values = c("MGIP" = "#2B83BA", "MS-MGUS" = "#C0392B"), guide = "none") +
   scale_x_log10(breaks = c(0.5, 1.0, 2.0, 3.0), limits = c(0.40, 17.5)) +
   scale_y_discrete(expand = expansion(add = c(0.5, 0.9))) +
-  labs(title = "Exploratory Cancer Mortality by Renal-Adjusted FLC Ratio (+ eGFR & log FLC Sum; P interaction = 0.162)",
+  labs(title = sprintf("Exploratory Cancer Mortality by Renal-Adjusted FLC Ratio (+ eGFR Spline & log FLC Sum; P interaction = %.3f)", subset(read.csv("outputs/final_v5/08b_interaction_pvalues.csv"), interaction == "mg3_i:flc_abn_renal_egfr_spline")$p_value[1]),
        x = "Adjusted Hazard Ratio (95% t-based CI, df = 44; log scale)", y = NULL) +
   theme_classic(base_size = 9.8) +
   theme(plot.title = element_text(face = "bold", size = 9.3),

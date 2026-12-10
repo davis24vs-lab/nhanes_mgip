@@ -226,3 +226,27 @@ f_ac_bin <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mprot_bin
 tbl_ac_bins <- ext_svy(f_ac_bin, "^mprot_bins", "All-cause conc (M2)")
 print(as.data.frame(tbl_ac_bins))
 write.csv(tbl_ac_bins, "outputs/final_v5/04b_concentration_bins_allcause_m2.csv", row.names = FALSE)
+
+# 6. REVERSE KAPLAN-MEIER MEDIAN FOLLOW-UP & TABLE 1 UNWEIGHTED BIOMARKERS
+cat("\n=== 6. REVERSE KAPLAN-MEIER MEDIAN FOLLOW-UP & TABLE 1 UNWEIGHTED BIOMARKERS ===\n")
+an_df <- df %>% filter(in_analytic)
+rkm <- survfit(Surv(fu_years_pos, 1 - death_all) ~ 1, data = an_df)
+cat(sprintf("Reverse-KM median follow-up (N = %d): %.2f years\n",
+            nrow(an_df), summary(rkm)$table["median"]))
+
+tbl_bio <- m2_df %>%
+  mutate(total_ig = SSMSIGG + SSMSIGA + SSMSIGM) %>%
+  group_by(mg5_group) %>%
+  summarise(
+    n            = n(),
+    tot_ig_med   = round(median(total_ig, na.rm = TRUE), 1),
+    tot_ig_q25   = round(quantile(total_ig, 0.25, na.rm = TRUE), 1),
+    tot_ig_q75   = round(quantile(total_ig, 0.75, na.rm = TRUE), 1),
+    flc_sum_med  = round(median(flc_sum, na.rm = TRUE), 1),
+    flc_sum_q25  = round(quantile(flc_sum, 0.25, na.rm = TRUE), 1),
+    flc_sum_q75  = round(quantile(flc_sum, 0.75, na.rm = TRUE), 1),
+    pct_low_ig   = round(100 * mean(any_low_ig, na.rm = TRUE), 1),
+    .groups      = "drop"
+  )
+print(as.data.frame(tbl_bio))
+write.csv(tbl_bio, "outputs/final_v5/01c_table1_unweighted_biomarkers.csv", row.names = FALSE)

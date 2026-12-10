@@ -120,7 +120,7 @@ cat("Weighted mean age, % male, % baseline cancer in 0.015-<0.03 vs 0.03-<0.05 v
 print(svyby(~RIDAGEYR + base_cancer, ~low_str, des_low, svymean))
 cat("Unweighted n & % IgM in 0.015-<0.03 vs 0.03-<0.05 vs 0.05-<0.20:\n")
 print(m2_low %>% filter(mg5_group == "MGIP") %>% group_by(low_str) %>%
-        summarise(n = n(), deaths_can = sum(death_cancer), pct_igm = round(100 * mean(SSMSP1T %in% c(7,8,9), na.rm = TRUE), 1), .groups = "drop"))
+        summarise(n = n(), deaths_can = sum(death_cancer), pct_igm = round(100 * mean(SSMSP1T %in% c(3,8,9), na.rm = TRUE), 1), .groups = "drop"))
 
 # Redefined MGIP sensitivities (Cancer mortality)
 m2_re <- m2_df %>%
