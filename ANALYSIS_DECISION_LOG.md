@@ -6,7 +6,7 @@
 
 **Repository:** https://github.com/davis24vs-lab/nhanes_mgip
 
-This study was not preregistered. In accordance with transparent observational reporting practices, the table below distinguishes the initial analysis plan (defined prior to survival modeling) from post-hoc methodological refinements adopted during model checking and peer-review auditing.
+This study was not preregistered. In accordance with transparent observational reporting practices, the table below distinguishes the initial analysis plan (defined prior to survival modeling) from post-hoc methodological refinements adopted during model checking and internal auditing.
 
 | Analytic Element | Timing | Rationale | 
 | ----- | ----- | ----- | 
