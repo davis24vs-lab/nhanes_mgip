@@ -207,3 +207,22 @@ cat("\nFLC reconciliation (eGFR-adjusted, WITHOUT vs WITH log_flc_sum):\n")
 print(as.data.frame(tbl_flc_rec))
 write.csv(tbl_flc_rec, "outputs/final_v5/02_flc_egfr_reconciliation.csv", row.names = FALSE)
 
+
+# 4. AGE >=50y WEIGHTED PREVALENCE (COMPARABLE TO PROMISE/MGBB) & ALL-CAUSE CONCENTRATION BINS
+cat("\n=== 4. WEIGHTED PREVALENCE AT AGE >=50y (NHANES 1999-2004) ===\n")
+des_50 <- subset(des_all, in_analytic & RIDAGEYR >= 50)
+des_50 <- update(des_50,
+                 mg_any  = as.integer(mg5_group %in% c("MGIP", "MS-MGUS")),
+                 mg_mgip = as.integer(mg5_group == "MGIP"),
+                 mg_mgus = as.integer(mg5_group == "MS-MGUS"))
+for (v in c("mg_any", "mg_mgip", "mg_mgus")) {
+  r <- svymean(as.formula(paste0("~", v)), des_50, na.rm = TRUE)
+  ci <- confint(r, df = degf(des_50))
+  cat(sprintf("  %-8s (>=50y): %.2f%% (%.2f-%.2f)\n", v, 100*coef(r), 100*ci[1], 100*ci[2]))
+}
+
+cat("\n=== 5. ALL-CAUSE MORTALITY BY M-PROTEIN CONCENTRATION (MODEL 2) ===\n")
+f_ac_bin <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mprot_bins +", cov_m2)), design = des_m2)
+tbl_ac_bins <- ext_svy(f_ac_bin, "^mprot_bins", "All-cause conc (M2)")
+print(as.data.frame(tbl_ac_bins))
+write.csv(tbl_ac_bins, "outputs/final_v5/04b_concentration_bins_allcause_m2.csv", row.names = FALSE)

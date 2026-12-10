@@ -280,6 +280,8 @@ for (g in levels(p3_df$mg3)) {
 
 
 cat("\n=== AGE 40-79 POSITIVITY RESTRICTION G-FORMULA SENSITIVITY ===\n")
+p3_79 <- df %>% filter(cc_m2, !is.na(mg3_prim), RIDAGEYR < 80) %>% mutate(mg3 = mg3_prim)
+cov79 <- cov_m2
 fc79 <- coxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg3 +", cov79)), data = p3_79, weights = wt_mec_6yr, model = TRUE)
 fv79 <- coxph(as.formula(paste("Surv(fu_years_pos, death_cvd) ~ mg3 +", cov79)), data = p3_79, weights = wt_mec_6yr, model = TRUE)
 fo79 <- coxph(as.formula(paste("Surv(fu_years_pos, death_other) ~ mg3 +", cov79)), data = p3_79, weights = wt_mec_6yr, model = TRUE)

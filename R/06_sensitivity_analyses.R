@@ -58,6 +58,7 @@ des_full <- des_all
 des_an   <- subset(des_all, in_analytic)
 des_m2   <- subset(des_all, cc_m2)
 des_m3   <- subset(des_all, cc_m3)
+tc44     <- qt(0.975, df = 44)
 des_cc3  <- des_m3
 cov_m3   <- paste0(cov_m2, " + egfr + hgb + albumin + log_crp_pure")
 
@@ -128,8 +129,9 @@ write.csv(ipw_res, "outputs/final_v5/04_ipw_selection_sensitivity.csv", row.name
 # ==============================================================================
 cat("\n=== 4. E-VALUES & EXACT SURVSPLIT PERIOD HRs ===\n")
 evalue_hr <- function(hr) if (hr <= 1) 1 else hr + sqrt(hr * (hr - 1))
-cat(sprintf("E-value All-cause MS-MGUS (HR=1.24, LCL=1.10): Point = %.2f | CI lower = %.2f\n",
-            evalue_hr(1.24), evalue_hr(1.10)))
+rr_common <- function(hr) (1 - 0.5^sqrt(hr)) / (1 - 0.5^sqrt(1 / hr))
+cat(sprintf("E-value All-cause MS-MGUS (HR=1.24->RR=%.2f, LCL=1.10->RR=%.2f): Point = %.2f | CI lower = %.2f\n",
+            rr_common(1.24), rr_common(1.10), evalue_hr(rr_common(1.24)), evalue_hr(rr_common(1.10))))
 cat(sprintf("E-value Cancer    MS-MGUS (HR=1.61, LCL=1.20): Point = %.2f | CI lower = %.2f\n",
             evalue_hr(1.61), evalue_hr(1.20)))
 
@@ -197,7 +199,7 @@ cat("\n=== 2. MODEL 3 (+LABS), IPW MS-AVAILABILITY, & eGFR-ADJUSTED FLC ===\n")
 f_m3_all <- svycoxph(as.formula(paste0("Surv(fu_years_pos, death_all) ~ mg5_group + ", cov_m3)), design = des_m3)
 f_m3_can <- svycoxph(as.formula(paste0("Surv(fu_years_pos, death_cancer) ~ mg5_group + ", cov_m3)), design = des_m3)
 
-wt_ipw_col <- if ("wt_ipw" %in% names(df)) "wt_ipw" else "wt_mec_6yr"
+wt_ipw_col <- "wt_mec_6yr" # Model 3 only; unified stabilized IPW is run in Section 3 below
 cat("Using IPW column:", wt_ipw_col, "\n")
 des_ipw_full <- svydesign(id = ~SDMVPSU, strata = ~SDMVSTRA,
                           weights = as.formula(paste0("~", wt_ipw_col)),
@@ -440,7 +442,7 @@ write.csv(res_cy, "outputs/audit_v2/cycle_stratified_cancer.csv", row.names = FA
 # 10. PROPER SURVEY-DESIGN FINE-GRAY (svycoxph on finegray() expanded data)
 # ==============================================================================
 cat("\n=== 10. SURVEY-DESIGN FINE-GRAY (Cancer Mortality sHR, M2, Clean 5-grp) ===\n")
-dat_fg_in <- df %>% filter(cc_m3)
+dat_fg_in <- df %>% filter(cc_m2)
 fg_exp <- finegray(Surv(fu_years_pos, cr_status) ~ ., data = dat_fg_in, etype = "Cancer", id = SEQN)
 fg_exp$fg_svy_wt <- fg_exp$wt_mec_6yr * fg_exp$fgwt
 
@@ -517,3 +519,85 @@ write.csv(res_mice, "outputs/audit_v2/mice_pooled_m2.csv", row.names = FALSE)
 
 cat("\n=== ALL AUDIT FIXES COMPLETE ===\n")
 
+
+# ==============================================================================
+# 8. ADDITIONAL TABLE 4 SENSITIVITIES & INTERACTION TESTS (100% --vanilla)
+# ==============================================================================
+cat("\n=== 8. ADDITIONAL TABLE 4 SENSITIVITIES & INTERACTION TESTS ===\n")
+
+# 8a. Schoenfeld proportional-hazards tests (weighted Cox)
+f_ph_all <- coxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mg5_group +", cov_m2)),
+                  data = m2_df, weights = wt_mec_6yr)
+f_ph_can <- coxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg5_group +", cov_m2)),
+                  data = m2_df, weights = wt_mec_6yr)
+cat("Schoenfeld PH p (mg5_group) -> All-cause:", cox.zph(f_ph_all)$table["mg5_group", "p"],
+    "| Cancer:", cox.zph(f_ph_can)$table["mg5_group", "p"], "\n")
+
+# 8b. 5-year landmark (fu_years_pos > 5)
+des_lm5 <- subset(des_all, cc_m2 & fu_years_pos > 5)
+f_lm5_a <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mg5_group +", cov_m2)), design = des_lm5)
+f_lm5_c <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg5_group +", cov_m2)), design = des_lm5)
+
+# 8c. Attained-age time scale
+des_age <- update(des_m2, age_exit = RIDAGEYR + fu_years_pos)
+cov_noage <- "sex + race + cycle + edu + smoking + bmi + diabetes + hypertension + base_cvd + base_cancer"
+f_aa_a  <- svycoxph(as.formula(paste("Surv(RIDAGEYR, age_exit, death_all) ~ mg5_group +", cov_noage)), design = des_age)
+f_aa_c  <- svycoxph(as.formula(paste("Surv(RIDAGEYR, age_exit, death_cancer) ~ mg5_group +", cov_noage)), design = des_age)
+
+# 8d. Excluding baseline cancer (base_cancer == 0)
+des_nocan <- subset(des_all, cc_m2 & base_cancer == 0)
+cov_nocan <- "ns(RIDAGEYR, df = 3) + sex + race + cycle + edu + smoking + bmi + diabetes + hypertension + base_cvd"
+f_nc_a  <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mg5_group +", cov_nocan)), design = des_nocan)
+f_nc_c  <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg5_group +", cov_nocan)), design = des_nocan)
+
+# 8e. Excluding BMI adjustment
+cov_nobmi <- "ns(RIDAGEYR, df = 3) + sex + race + cycle + edu + smoking + diabetes + hypertension + base_cvd + base_cancer"
+f_nb_a  <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mg5_group +", cov_nobmi)), design = des_m2)
+f_nb_c  <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg5_group +", cov_nobmi)), design = des_m2)
+
+# 8f. Combined Zero + Sub-LoQ reference
+des_zs  <- update(des_m2, mg4_zs = factor(ifelse(mg5_group %in% c("Zero peaks", "Sub-LoQ only"),
+                  "Zero+SubLoQ", as.character(mg5_group)),
+                  levels = c("Zero+SubLoQ", "Light-chain only", "MGIP", "MS-MGUS")))
+f_zs_a  <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mg4_zs +", cov_m2)), design = des_zs)
+f_zs_c  <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg4_zs +", cov_m2)), design = des_zs)
+
+tbl_sens_extra <- bind_rows(
+  ext_svy(f_lm5_a, "^mg5_group(MGIP|MS-MGUS)", "5-yr landmark: All-cause"),
+  ext_svy(f_lm5_c, "^mg5_group(MGIP|MS-MGUS)", "5-yr landmark: Cancer"),
+  ext_svy(f_aa_a,  "^mg5_group(MGIP|MS-MGUS)", "Attained-age: All-cause"),
+  ext_svy(f_aa_c,  "^mg5_group(MGIP|MS-MGUS)", "Attained-age: Cancer"),
+  ext_svy(f_nc_a,  "^mg5_group(MGIP|MS-MGUS)", "Excl base_cancer: All-cause"),
+  ext_svy(f_nc_c,  "^mg5_group(MGIP|MS-MGUS)", "Excl base_cancer: Cancer"),
+  ext_svy(f_nb_a,  "^mg5_group(MGIP|MS-MGUS)", "No BMI: All-cause"),
+  ext_svy(f_nb_c,  "^mg5_group(MGIP|MS-MGUS)", "No BMI: Cancer"),
+  ext_svy(f_zs_a,  "^mg4_zs(MGIP|MS-MGUS)",    "Zero+SubLoQ ref: All-cause"),
+  ext_svy(f_zs_c,  "^mg4_zs(MGIP|MS-MGUS)",    "Zero+SubLoQ ref: Cancer")
+)
+print(as.data.frame(tbl_sens_extra))
+write.csv(tbl_sens_extra, "outputs/final_v5/08_additional_table4_sensitivities.csv", row.names = FALSE)
+
+# 8g. Unified stabilized IPW (complete-case logistic model on MEC >=40y, c = 0.648) for BOTH All-cause and Cancer
+f_ipw_all_u <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mg5_group +", cov_m2)), design = des_ipw_sub)
+f_ipw_can_u <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg5_group +", cov_m2)), design = des_ipw_sub)
+tbl_ipw_u <- bind_rows(
+  ext_svy(f_ipw_all_u, "^mg5_group(MGIP|MS-MGUS)", "Unified IPW (c=0.648): All-cause"),
+  ext_svy(f_ipw_can_u, "^mg5_group(MGIP|MS-MGUS)", "Unified IPW (c=0.648): Cancer")
+)
+cat("\nUnified Stabilized IPW (complete-case MEC >=40y, c=0.648, robust se):\n")
+print(as.data.frame(tbl_ipw_u))
+write.csv(tbl_ipw_u, "outputs/final_v5/04_ipw_selection_sensitivity.csv", row.names = FALSE)
+
+# 8h. Interaction tests (sex x exposure, age_grp x exposure, FLC x exposure)
+f_int_sex <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg5_group * sex +",
+                      gsub("sex + ", "", cov_m2, fixed = TRUE))), design = des_m2)
+f_int_age <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg5_group * age_grp +", cov_m2)),
+                      design = des_m2)
+des_flc_i <- subset(des_all, cc_m2 & !is.na(flc_abn_renal) & !is.na(egfr) & !is.na(log_flc_sum) &
+                    mg5_group %in% c("Zero peaks", "MGIP", "MS-MGUS"))
+des_flc_i <- update(des_flc_i, mg3_i = droplevels(mg5_group))
+f_int_flc <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg3_i * flc_abn_renal + egfr + log_flc_sum +",
+                      cov_m2)), design = des_flc_i)
+cat("Interaction p-values (Cancer) -> Sex:", regTermTest(f_int_sex, ~mg5_group:sex)$p,
+    "| Age group:", regTermTest(f_int_age, ~mg5_group:age_grp)$p,
+    "| Renal FLC:", regTermTest(f_int_flc, ~mg3_i:flc_abn_renal)$p, "\n")
