@@ -7,8 +7,8 @@
 #           incidences and absolute risk differences (ARDs) with B = 1,000
 #           Rao-Wu stratified PSU-cluster bootstrap (Table 3), plus sensitivity
 #           checks (single-Cox, age-interaction, group calibration, age 40-79).
-# Output:   outputs/final_v5/07_coherent_gformula_B1000_ARDs.csv,
-#           outputs/final_v5/gformula_curves_B1000.rds (consumed by R/07)
+# Output:   outputs/revision/07_coherent_gformula_B1000_ARDs.csv,
+#           outputs/revision/gformula_curves_B1000.rds (consumed by R/07)
 # ==============================================================================
 
 library(dplyr)
@@ -18,7 +18,9 @@ library(survival)
 library(splines)
 
 options(survey.lonely.psu = "adjust")
-dir.create("outputs/final_v5", recursive = TRUE, showWarnings = FALSE)
+sparse_check <- isTRUE(getOption("mgip.sparse.check",FALSE))
+output_root <- if(sparse_check)"outputs/sparse_check" else "outputs/revision"
+dir.create(output_root, recursive = TRUE, showWarnings = FALSE)
 
 df <- readRDS("data/analytic_full.rds")
 m2_df <- df %>% filter(cc_m2)
@@ -39,13 +41,56 @@ dat_p1 <- df %>%
     fu_gt10  = pmax(fu_years_pos - 10, 0.01)
   )
 
+if(sparse_check){
+ dat_p1$race <- factor(ifelse(dat_p1$race %in% c("Other Hispanic","Other/Multi"),
+                         "Other combined",as.character(dat_p1$race)),
+        levels=c("Non-Hispanic White","Non-Hispanic Black","Mexican American","Other combined"))
+ stopifnot(!anyNA(dat_p1$race))
+}
 age_sp <- ns(dat_p1$RIDAGEYR, df = 3)
 dat_p1$age_s1 <- age_sp[, 1]; dat_p1$age_s2 <- age_sp[, 2]; dat_p1$age_s3 <- age_sp[, 3]
 cov_fixed <- "age_s1 + age_s2 + age_s3 + sex + race + cycle + edu + smoking + bmi + diabetes + hypertension + base_cvd + base_cancer"
 
-t1    <- seq(0, 10, by = 0.5)
-t2    <- seq(0.5, 5, by = 0.5)
-t_all <- c(t1, 10 + t2)
+# Integrate at every distinct follow-up time, report curves at 6-month intervals.
+t1 <- sort(unique(c(0,dat_p1$fu_10,seq(0,10,.5))))
+t2 <- sort(unique(c(dat_p1$fu_gt10[dat_p1$is_gt10 & dat_p1$fu_gt10<=5],seq(.5,5,.5))))
+grid <- c(t1,10+t2)
+t_all <- seq(0,15,.5)
+stopifnot(nrow(dat_p1)==6741, all(t_all %in% grid))
+
+# Allocate each interval's failure probability between the three causes.
+integrate_cif <- function(lp1, dh1, wt, times, report, lp2=NULL, dh2=NULL) {
+  S <- rep(1,nrow(lp1))
+  acc <- numeric(3)
+  out <- matrix(NA_real_,length(report),4)
+  pos <- match(times, report)
+  wt <- wt/sum(wt)
+  for(k in seq_along(times)){
+    if(k<=nrow(dh1)){
+      E <- lp1
+      h <- dh1[k,]
+    } else {
+      E <- lp2
+      h <- dh2[k-nrow(dh1),]
+    }
+    if(any(h>0)){
+      stopifnot(all(h>=0),all(is.finite(h)))
+      hc <- E[,1]*h[1]
+      hv <- E[,2]*h[2]
+      ho <- E[,3]*h[3]
+      H <- hc+hv+ho
+      stopifnot(all(is.finite(H)))
+      fail <- -expm1(-H)
+      u <- wt*S*fail/pmax(H,.Machine$double.xmin)
+      acc <- acc+c(sum(u*hc),sum(u*hv),sum(u*ho))
+      S <- S*(1-fail)
+    }
+    if(!is.na(pos[k]))out[pos[k],] <- c(sum(wt*(1-S)),acc)
+  }
+  stopifnot(all(is.finite(out)),all(S>=0 & S<=1),all(out>=-1e-10 & out<=1+1e-10),
+            max(abs(out[,1]-rowSums(out[,-1,drop=FALSE])))<1e-9, length(report)==1 || all(apply(out,2,diff)>=-1e-10))
+  out
+}
 lvls3 <- levels(dat_p1$mg3_prim)
 
 fm_c1 <- as.formula(paste0("Surv(fu_10, ev_c_10) ~ mg3_prim + ", cov_fixed))
@@ -82,14 +127,14 @@ fit_coherent_one <- function(w_vec) {
   fo1 <- fm_o1; environment(fo1) <- env_loc
   fo2 <- fm_o2; environment(fo2) <- env_loc
 
-  cc1 <- coxph(fc1, data = d1, weights = w_boot, model = TRUE)
-  cc2 <- coxph(fc2, data = d2, weights = w_boot, model = TRUE)
-  cv1 <- coxph(fv1, data = d1, weights = w_boot, model = TRUE)
-  cv2 <- coxph(fv2, data = d2, weights = w_boot, model = TRUE)
-  co1 <- coxph(fo1, data = d1, weights = w_boot, model = TRUE)
-  co2 <- coxph(fo2, data = d2, weights = w_boot, model = TRUE)
+  cc1 <- coxph(fc1, data = d1, weights = w_boot, model = TRUE, robust = FALSE, ties = "efron")
+  cc2 <- coxph(fc2, data = d2, weights = w_boot, model = TRUE, robust = FALSE, ties = "efron")
+  cv1 <- coxph(fv1, data = d1, weights = w_boot, model = TRUE, robust = FALSE, ties = "efron")
+  cv2 <- coxph(fv2, data = d2, weights = w_boot, model = TRUE, robust = FALSE, ties = "efron")
+  co1 <- coxph(fo1, data = d1, weights = w_boot, model = TRUE, robust = FALSE, ties = "efron")
+  co2 <- coxph(fo2, data = d2, weights = w_boot, model = TRUE, robust = FALSE, ties = "efron")
 
-  if (any(is.na(c(coef(cc1), coef(cc2), coef(cv1), coef(cv2), coef(co1), coef(co2))))) return(NULL)
+  if (any(is.na(c(coef(cc1), coef(cc2), coef(cv1), coef(cv2), coef(co1), coef(co2))))) stop("Singular fit in bootstrap")
 
   Hc1 <- get_H(cc1, t1); Hc2 <- get_H(cc2, t2)
   Hv1 <- get_H(cv1, t1); Hv2 <- get_H(cv2, t2)
@@ -108,21 +153,12 @@ fit_coherent_one <- function(w_vec) {
     ev1 <- exp(as.numeric(Xg %*% coef(cv1))); ev2 <- exp(as.numeric(Xg %*% coef(cv2)))
     eo1 <- exp(as.numeric(Xg %*% coef(co1))); eo2 <- exp(as.numeric(Xg %*% coef(co2)))
 
-    Hc_f <- cbind(outer(ec1, Hc1), outer(ec1, rep(Hc1[length(Hc1)], length(t2))) + outer(ec2, Hc2))
-    Hv_f <- cbind(outer(ev1, Hv1), outer(ev1, rep(Hv1[length(Hv1)], length(t2))) + outer(ev2, Hv2))
-    Ho_f <- cbind(outer(eo1, Ho1), outer(eo1, rep(Ho1[length(Ho1)], length(t2))) + outer(eo2, Ho2))
-
-    S_tot <- exp(-(Hc_f + Hv_f + Ho_f))
-    S_lag <- cbind(1, S_tot[, -ncol(S_tot), drop = FALSE])
-
-    cif_c <- t(apply(S_lag * cbind(outer(ec1, dHc1), outer(ec2, dHc2)), 1, cumsum))
-    cif_v <- t(apply(S_lag * cbind(outer(ev1, dHv1), outer(ev2, dHv2)), 1, cumsum))
-    cif_o <- t(apply(S_lag * cbind(outer(eo1, dHo1), outer(eo2, dHo2)), 1, cumsum))
-
-    out_c[, g] <- as.numeric(wt_norm %*% cif_c)
-    out_v[, g] <- as.numeric(wt_norm %*% cif_v)
-    out_o[, g] <- as.numeric(wt_norm %*% cif_o)
-    out_a[, g] <- out_c[, g] + out_v[, g] + out_o[, g]
+    est <- integrate_cif(cbind(ec1,ev1,eo1),cbind(dHc1,dHv1,dHo1),wt_norm,grid,t_all,
+                         cbind(ec2,ev2,eo2),cbind(dHc2,dHv2,dHo2))
+    out_a[,g] <- est[,1]
+    out_c[,g] <- est[,2]
+    out_v[,g] <- est[,3]
+    out_o[,g] <- est[,4]
   }
   list(all = out_a, can = out_c, cvd = out_v, oth = out_o)
 }
@@ -139,7 +175,9 @@ set.seed(20261209)
 B_boot <- 1000
 arr_a <- arr_c <- arr_v <- arr_o <- array(NA_real_, dim = c(B_boot, length(t_all), 3))
 
-for (b in seq_len(B_boot)) {
+stopifnot(length(strata_psus)==43,length(all_psus_full)==87,all(lengths(strata_psus)>=2))
+# Generate all draws serially so that the sequence is independent of worker count.
+draws <- lapply(seq_len(B_boot),function(b){
   mult_map <- numeric(0)
   for (st in names(strata_psus)) {
     ps <- strata_psus[[st]]
@@ -149,19 +187,45 @@ for (b in seq_len(B_boot)) {
     tab   <- table(factor(drawn, levels = ps))
     mult_map <- c(mult_map, setNames(as.numeric(tab) * (nh / mh), ps))
   }
-  w_b <- base_wt * unname(mult_map[row_psu])
-  res_b <- tryCatch(fit_coherent_one(w_b), error = function(e) NULL)
-  if (!is.null(res_b)) {
-    arr_a[b, , ] <- res_b$all
-    arr_c[b, , ] <- res_b$can
-    arr_v[b, , ] <- res_b$cvd
-    arr_o[b, , ] <- res_b$oth
-  }
-  if (b %% 200 == 0) cat(sprintf("  Completed full-design Rao-Wu PSU bootstrap %d / %d\n", b, B_boot))
+  unname(mult_map[row_psu])
+})
+worker <- function(b) {
+  logs <- character()
+  est <- withCallingHandlers(fit_coherent_one(base_wt*draws[[b]]),
+             warning=function(w){logs <<- c(logs,conditionMessage(w));invokeRestart("muffleWarning")})
+  list(est=est,log=unique(logs))
 }
-
-cat(sprintf("Valid full-design PSU-bootstrap replicates: %d / %d\n", sum(!is.na(arr_a[, 1, 1])), B_boot))
-
+nc <- if(.Platform$OS.type=="windows")1L else as.integer(Sys.getenv("MGIP_CORES","1"))
+warnings_b <- list()
+for(i in seq(1,B_boot,50)){
+  ids <- i:min(i+49,B_boot)
+  batch <- parallel::mclapply(ids,worker,mc.cores=nc,mc.set.seed=FALSE)
+  for(j in seq_along(ids)){
+    b <- ids[j]
+    if(inherits(batch[[j]],"try-error"))stop(batch[[j]])
+    res_b <- batch[[j]]$est
+    arr_a[b,,] <- res_b$all
+    arr_c[b,,] <- res_b$can
+    arr_v[b,,] <- res_b$cvd
+    arr_o[b,,] <- res_b$oth
+    if(length(batch[[j]]$log)) warnings_b[[as.character(b)]] <- batch[[j]]$log
+  }
+  cat("Completed",max(ids),"of",B_boot,"replicates\n")
+}
+stopifnot(all(is.finite(c(arr_a,arr_c,arr_v,arr_o))))
+writeLines(c(paste("Replicates with warnings",length(warnings_b)),capture.output(print(warnings_b))),
+           file.path(output_root,"04_bootstrap_checks.txt"))
+# Diagnostic only. The main intervals use all finite draws.
+ok_b <- !(seq_len(B_boot) %in% as.integer(names(warnings_b)))
+check <- bind_rows(lapply(c("all","cancer"),function(y){
+ ar <- if(y=="all") arr_a else arr_c
+ i <- match(15,t_all)
+ v <- 100*(ar[,i,3]-ar[,i,1])
+ tibble(endpoint=y,all_n=length(v),nonflagged_n=sum(ok_b),
+    lo=quantile(v,.025),hi=quantile(v,.975),lo_nonflagged=quantile(v[ok_b],.025),
+    hi_nonflagged=quantile(v[ok_b],.975))
+}))
+write.csv(check,file.path(output_root,"04_diagnostic.csv"),row.names=FALSE)
 idx_y <- match(c(5, 10, 15), t_all)
 ard_v5 <- list()
 for (ti in seq_along(idx_y)) {
@@ -189,7 +253,7 @@ for (ti in seq_along(idx_y)) {
 tbl_ard_v5 <- bind_rows(ard_v5)
 cat("\nCoherent Cause-Specific Piecewise G-Formula (B=1,000 Full-Design Rao-Wu):\n")
 print(as.data.frame(tbl_ard_v5))
-write.csv(tbl_ard_v5, "outputs/final_v5/07_coherent_gformula_B1000_ARDs.csv", row.names = FALSE)
+write.csv(tbl_ard_v5, file.path(output_root,"07_coherent_gformula_B1000_ARDs.csv"), row.names = FALSE)
 
 
 
@@ -198,108 +262,70 @@ saveRDS(
   list(t_all = t_all, lvls3 = lvls3, pt_v5 = pt_v5,
        arr_a = arr_a, arr_c = arr_c, arr_v = arr_v, arr_o = arr_o,
        idx_y = idx_y),
-  "outputs/final_v5/gformula_curves_B1000.rds"
+  file.path(output_root,"gformula_curves_B1000.rds")
 )
-cat("Saved outputs/final_v5/gformula_curves_B1000.rds\n")
+cat("Saved",file.path(output_root,"gformula_curves_B1000.rds"),"\n")
 
 # G-formula sensitivity checks (single-Cox, age-interaction, group calibration, age 40-79)
-m2_df <- df %>% filter(cc_m2)
 
-# 6. G-FORMULA SENSITIVITIES: SINGLE-COX, AGE-INTERACTION & GROUP CALIBRATION
-# ------------------------------------------------------------------------------
-cat("\n=== 6. G-FORMULA SENSITIVITY (SINGLE-COX, AGE-INTERACTION & CALIBRATION) ===\n")
-p3_df <- m2_df %>% filter(mg5_group %in% c("Zero peaks", "MGIP", "MS-MGUS")) %>%
-  mutate(mg3 = droplevels(mg5_group))
-kn_age <- attr(ns(p3_df$RIDAGEYR, df = 3), "knots")
-bk_age <- attr(ns(p3_df$RIDAGEYR, df = 3), "Boundary.knots")
-cov_fix <- "ns(RIDAGEYR, knots = kn_age, Boundary.knots = bk_age) + sex + race + cycle + edu + smoking + bmi + diabetes + hypertension + base_cvd + base_cancer"
-
-calc_single_cif <- function(dat, f_can, f_cvd, f_oth, horiz = c(5, 10, 15)) {
-  bh_c <- basehaz(f_can, centered = FALSE); bh_v <- basehaz(f_cvd, centered = FALSE); bh_o <- basehaz(f_oth, centered = FALSE)
-  ts <- sort(unique(c(bh_c$time, bh_v$time, bh_o$time))); ts <- ts[ts <= 15]
-  dH <- function(bh) { h <- approx(c(0, bh$time), c(0, bh$hazard), xout = ts, method = "constant", rule = 2)$y; diff(c(0, h)) }
-  dHc <- dH(bh_c); dHv <- dH(bh_v); dHo <- dH(bh_o)
-  w <- dat$wt_mec_6yr / sum(dat$wt_mec_6yr)
-  res <- list()
-  for (g in levels(dat$mg3)) {
-    nd <- dat; nd$mg3 <- factor(g, levels = levels(dat$mg3))
-    ec <- exp(predict(f_can, newdata = nd, type = "lp", reference = "zero"))
-    ev <- exp(predict(f_cvd, newdata = nd, type = "lp", reference = "zero"))
-    eo <- exp(predict(f_oth, newdata = nd, type = "lp", reference = "zero"))
-    Hc <- outer(ec, dHc); Hv <- outer(ev, dHv); Ho <- outer(eo, dHo)
-    Htot <- Hc + Hv + Ho
-    Sprev <- t(apply(Htot, 1, function(x) c(1, exp(-cumsum(x))[-length(x)])))
-    cif_c <- t(apply(Sprev * Hc, 1, cumsum))
-    cif_all <- 1 - exp(-t(apply(Htot, 1, cumsum)))
-    idx <- sapply(horiz, function(h) max(which(ts <= h)))
-    res[[g]] <- tibble(group = g, horizon = horiz,
-                       all_pct = round(100 * colSums(cif_all[, idx] * w), 1),
-                       can_pct = round(100 * colSums(cif_c[, idx] * w), 1))
+# Reconcile every point estimate (including direct between-group differences).
+short <- c("Zero","MGIP","MS-MGUS")
+comp <- list()
+for(i in seq_along(idx_y))for(g in 1:3)for(k in 1:4)for(ref in 0:(g-1)){
+  time <- idx_y[i]
+  pts <- list(pt_v5$all,pt_v5$can,pt_v5$cvd,pt_v5$oth)[[k]]
+  arr <- list(arr_a,arr_c,arr_v,arr_o)[[k]]
+  est <- pts[time,g]
+  boot <- arr[,time,g]
+  if(ref>0){
+    est <- est-pts[time,ref]
+    boot <- boot-arr[,time,ref]
   }
-  bind_rows(res)
+  comp[[length(comp)+1]] <- data.frame(year=t_all[time],group=short[g],
+      outcome=c("All","Cancer","CVD","Other")[k],reference=c("",short)[ref+1],
+      unit=if(ref>0)"pp" else "%",estimate=100*est,lo=100*quantile(boot,.025,names=FALSE),
+      hi=100*quantile(boot,.975,names=FALSE))
 }
-
-fc1 <- coxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg3 +", cov_fix)), data = p3_df, weights = wt_mec_6yr, model = TRUE)
-fv1 <- coxph(as.formula(paste("Surv(fu_years_pos, death_cvd) ~ mg3 +", cov_fix)), data = p3_df, weights = wt_mec_6yr, model = TRUE)
-fo1 <- coxph(as.formula(paste("Surv(fu_years_pos, death_other) ~ mg3 +", cov_fix)), data = p3_df, weights = wt_mec_6yr, model = TRUE)
-cat("Single-Cox (non-piecewise) MEC-weighted G-formula (5, 10, 15y):\n")
-print(as.data.frame(calc_single_cif(p3_df, fc1, fv1, fo1)))
-
-fc_ai <- coxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg3 * age_grp +", cov_fix)), data = p3_df, weights = wt_mec_6yr, model = TRUE)
-fv_ai <- coxph(as.formula(paste("Surv(fu_years_pos, death_cvd) ~ mg3 * age_grp +", cov_fix)), data = p3_df, weights = wt_mec_6yr, model = TRUE)
-fo_ai <- coxph(as.formula(paste("Surv(fu_years_pos, death_other) ~ mg3 * age_grp +", cov_fix)), data = p3_df, weights = wt_mec_6yr, model = TRUE)
-cat("Age-interaction (mg3 * age_grp) MEC-weighted G-formula (5, 10, 15y):\n")
-print(as.data.frame(calc_single_cif(p3_df, fc_ai, fv_ai, fo_ai)))
-
-cat("Group-specific calibration at 15y (Observed Weighted KM/AJ vs Model-Predicted on OWN covariates):\n")
-p3_df$ev_ms <- factor(case_when(p3_df$death_cancer == 1 ~ "cancer", p3_df$MORTSTAT == 1 ~ "noncancer", TRUE ~ "censor"),
-                      levels = c("censor", "cancer", "noncancer"))
-for (g in levels(p3_df$mg3)) {
-  sub_g <- filter(p3_df, mg3 == g)
-  sf_km <- survfit(Surv(fu_years_pos, MORTSTAT) ~ 1, data = sub_g, weights = wt_mec_6yr)
-  sf_aj <- survfit(Surv(fu_years_pos, ev_ms) ~ 1, data = sub_g, weights = wt_mec_6yr)
-  obs_all <- 100 * (1 - summary(sf_km, times = 15)$surv)
-  obs_can <- 100 * summary(sf_aj, times = 15)$pstate[, "cancer"]
-  bh_c <- basehaz(fc1, centered = FALSE); bh_v <- basehaz(fv1, centered = FALSE); bh_o <- basehaz(fo1, centered = FALSE)
-  ts <- sort(unique(c(bh_c$time, bh_v$time, bh_o$time))); ts <- ts[ts <= 15]
-  dH <- function(bh) { h <- approx(c(0, bh$time), c(0, bh$hazard), xout = ts, method = "constant", rule = 2)$y; diff(c(0, h)) }
-  ec <- exp(predict(fc1, newdata = sub_g, type = "lp", reference = "zero"))
-  ev <- exp(predict(fv1, newdata = sub_g, type = "lp", reference = "zero"))
-  eo <- exp(predict(fo1, newdata = sub_g, type = "lp", reference = "zero"))
-  Hc <- outer(ec, dH(bh_c)); Hv <- outer(ev, dH(bh_v)); Ho <- outer(eo, dH(bh_o))
-  Htot <- Hc + Hv + Ho
-  Sprev <- t(apply(Htot, 1, function(x) c(1, exp(-cumsum(x))[-length(x)])))
-  wg <- sub_g$wt_mec_6yr / sum(sub_g$wt_mec_6yr)
-  pred_all <- 100 * sum((1 - exp(-rowSums(Htot))) * wg)
-  pred_can <- 100 * sum(rowSums(Sprev * Hc) * wg)
-  cat(sprintf("  %-12s | All-cause Obs=%.1f%% vs Pred=%.1f%% | Cancer Obs=%.1f%% vs Pred=%.1f%%\n",
-              g, obs_all, pred_all, obs_can, pred_can))
+ans <- bind_rows(comp)
+write.csv(ans,file.path(output_root,"Table3_R.csv"),row.names=FALSE)
+if(!sparse_check && file.exists("Table3_audit.csv")){
+ audit <- read.csv("Table3_audit.csv",colClasses=c(reference="character"),na.strings="NA")
+ compare <- inner_join(ans,audit,by=c("year","group","outcome","reference","unit"),suffix=c("_R","_audit")) %>%
+    mutate(delta=estimate_R-estimate_audit,delta_lo=lo_R-lo_audit,delta_hi=hi_R-hi_audit)
+ write.csv(compare,file.path(output_root,"04_reconciliation.csv"),row.names=FALSE)
+ stopifnot(nrow(compare)==72,max(abs(compare$delta))<.001)
 }
-
-# ------------------------------------------------------------------------------
-
-
-cat("\n=== AGE 40-79 POSITIVITY RESTRICTION G-FORMULA SENSITIVITY ===\n")
-p3_79 <- df %>% filter(cc_m2, !is.na(mg3_prim), RIDAGEYR < 80) %>% mutate(mg3 = mg3_prim)
-cov79 <- cov_m2
-fc79 <- coxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg3 +", cov79)), data = p3_79, weights = wt_mec_6yr, model = TRUE)
-fv79 <- coxph(as.formula(paste("Surv(fu_years_pos, death_cvd) ~ mg3 +", cov79)), data = p3_79, weights = wt_mec_6yr, model = TRUE)
-fo79 <- coxph(as.formula(paste("Surv(fu_years_pos, death_other) ~ mg3 +", cov79)), data = p3_79, weights = wt_mec_6yr, model = TRUE)
-bh_c <- basehaz(fc79, centered = FALSE); bh_v <- basehaz(fv79, centered = FALSE); bh_o <- basehaz(fo79, centered = FALSE)
-ts <- sort(unique(c(bh_c$time, bh_v$time, bh_o$time))); ts <- ts[ts <= 15]
-dH <- function(bh) { h <- approx(c(0, bh$time), c(0, bh$hazard), xout = ts, method = "constant", rule = 2)$y; diff(c(0, h)) }
-w79 <- p3_79$wt_mec_6yr / sum(p3_79$wt_mec_6yr)
-cat(sprintf("Age 40-79 positivity sensitivity (n=%d), 15-year MEC-weighted G-formula:\n", nrow(p3_79)))
-for (g in levels(p3_79$mg3)) {
-  nd <- p3_79; nd$mg3 <- factor(g, levels = levels(p3_79$mg3))
-  Hc <- outer(exp(predict(fc79, newdata = nd, type = "lp", reference = "zero")), dH(bh_c))
-  Hv <- outer(exp(predict(fv79, newdata = nd, type = "lp", reference = "zero")), dH(bh_v))
-  Ho <- outer(exp(predict(fo79, newdata = nd, type = "lp", reference = "zero")), dH(bh_o))
-  Htot <- Hc + Hv + Ho
-  Sprev <- t(apply(Htot, 1, function(x) c(1, exp(-cumsum(x))[-length(x)])))
-  cat(sprintf("  %-10s | All-cause 15y = %.1f%% | Cancer 15y = %.1f%%\n",
-              g, 100 * sum((1 - exp(-rowSums(Htot))) * w79), 100 * sum(rowSums(Sprev * Hc) * w79)))
+# Single-period fits for S3. Use the identical event-time integration rule.
+s3_fit <- function(d,age_int=FALSE,own=FALSE){
+  rhs <- paste(if(age_int)"mg3_prim * age_grp" else "mg3_prim","+",cov_m2)
+  fs <- lapply(c("death_cancer","death_cvd","death_other"),function(ev){
+    f <- as.formula(paste0("Surv(fu_years_pos,",ev,") ~ ",rhs))
+    coxph(f,data=d,weights=wt_mec_6yr,model=TRUE,robust=FALSE,ties="efron")
+  })
+  ts <- sort(unique(c(0,d$fu_years_pos[d$fu_years_pos<=15],15)))
+  dh <- sapply(fs,function(f)c(0,diff(get_H(f,ts))))
+  t(sapply(lvls3,function(g){
+    nd <- if(own)d[d$mg3_prim==g,] else d
+    nd$mg3_prim <- factor(g,levels=lvls3)
+    E <- sapply(fs,function(f)exp(predict(f,newdata=nd,type="lp",reference="zero")))
+    100*integrate_cif(E,dh,nd$wt_mec_6yr,ts,15)[1,1:2]
+  }))
 }
-
-# ------------------------------------------------------------------------------
-
+obs <- t(sapply(lvls3,function(g){
+  z <- dat_p1[dat_p1$mg3_prim==g,]
+  km <- survfit(Surv(fu_years_pos,death_all)~1,data=z,weights=wt_mec_6yr)
+  aj <- survfit(Surv(fu_years_pos,cr_status)~1,data=z,weights=wt_mec_6yr)
+  100*c(1-summary(km,times=15)$surv,summary(aj,times=15)$pstate[1,"Cancer"])
+}))
+under80 <- filter(dat_p1,RIDAGEYR<80)
+s3 <- list(Piecewise=100*cbind(pt_v5$all[idx_y[3],],pt_v5$can[idx_y[3],]),
+    Single=s3_fit(dat_p1),Interaction=s3_fit(dat_p1,TRUE),Age40_79=s3_fit(under80),
+    Observed=obs,Predicted=s3_fit(dat_p1,own=TRUE))
+out <- bind_rows(lapply(names(s3),function(v){
+ m <- s3[[v]]
+ data.frame(specification=v,n=if(v=="Age40_79")nrow(under80) else nrow(dat_p1),
+            group=short,all=m[,1],cancer=m[,2],
+            ard_all=if(v %in% c("Observed","Predicted"))NA else m[,1]-m[1,1],
+            ard_cancer=if(v %in% c("Observed","Predicted"))NA else m[,2]-m[1,2])
+}))
+write.csv(out,file.path(output_root,"TableS3_R.csv"),row.names=FALSE)

@@ -19,8 +19,8 @@ library(splines)
 library(mice)
 
 options(survey.lonely.psu = "adjust")
-dir.create("outputs/final_v5", recursive = TRUE, showWarnings = FALSE)
-dir.create("outputs/audit_v2", recursive = TRUE, showWarnings = FALSE)
+dir.create("outputs/updated06", recursive = TRUE, showWarnings = FALSE)
+dir.create("outputs/updated06", recursive = TRUE, showWarnings = FALSE)
 
 df <- readRDS("data/analytic_full.rds") %>%
   mutate(
@@ -102,11 +102,15 @@ ext <- ext_svy
 cat("\n=== 4. E-VALUES & EXACT SURVSPLIT PERIOD HRs ===\n")
 evalue_hr <- function(hr) if (hr <= 1) 1 else hr + sqrt(hr * (hr - 1))
 rr_common <- function(hr) (1 - 0.5^sqrt(hr)) / (1 - 0.5^sqrt(1 / hr))
-cat(sprintf("E-value All-cause MS-MGUS (HR=1.24->RR=%.2f, LCL=1.10->RR=%.2f): Point = %.2f | CI lower = %.2f\n",
-            rr_common(1.24), rr_common(1.10), evalue_hr(rr_common(1.24)), evalue_hr(rr_common(1.10))))
-cat(sprintf("E-value Cancer    MS-MGUS (HR=1.61, LCL=1.20): Point = %.2f | CI lower = %.2f\n",
-            evalue_hr(1.61), evalue_hr(1.20)))
-
+# Use full-precision log HR and design-based variance.
+ev_table <- bind_rows(lapply(c("death_all","death_cancer"),function(y){
+  mod <- svycoxph(as.formula(paste0("Surv(fu_years_pos,",y,") ~ mg5_group + ",cov_m2)), design=des_m2)
+  term <- "mg5_groupMS-MGUS"
+  hr <- exp(coef(mod)[term]+c(0,-1)*qt(.975,degf(des_m2))*sqrt(vcov(mod)[term,term]))
+  rr <- if(y=="death_all")rr_common(hr) else hr
+  tibble(outcome=y,estimate=c("point","lower95"),HR=hr,RR=rr,E=vapply(rr,evalue_hr,numeric(1)))
+}))
+write.csv(ev_table,"outputs/updated06/06_evalues.csv",row.names=FALSE)
 # Exact survSplit common-covariate period-specific HRs (so HR(>10y)/HR(0-10y) == ratio identically!)
 dat_m2 <- df %>% filter(cc_m2)
 sp_a <- survSplit(Surv(fu_years_pos, death_all) ~ ., data = dat_m2, cut = 10, episode = "ep")
@@ -150,7 +154,7 @@ sp_res <- bind_rows(
   ext_svy(fit_spc, "mgip_|mgus_", "Cancer survSplit (common covariates)")
 )
 print(as.data.frame(sp_res))
-write.csv(sp_res, "outputs/final_v5/05_survsplit_unified_period_HRs.csv", row.names = FALSE)
+write.csv(sp_res, "outputs/updated06/05_survsplit_unified_period_HRs.csv", row.names = FALSE)
 
 # Full 95% CIs for Age-stratified Cancer HRs
 cat("\n=== AGE-STRATIFIED CANCER HRs WITH FULL 95% CIs ===\n")
@@ -160,7 +164,7 @@ age_res <- bind_rows(lapply(levels(df$age_grp), function(ag) {
   ext_svy(fit_ag, "MGIP|MS-MGUS", paste0("Cancer Age ", ag))
 }))
 print(as.data.frame(age_res))
-write.csv(age_res, "outputs/final_v5/06_age_stratified_cancer_CI.csv", row.names = FALSE)
+write.csv(age_res, "outputs/updated06/06_age_stratified_cancer_CI.csv", row.names = FALSE)
 
 
 
@@ -174,7 +178,7 @@ tbl_m3 <- bind_rows(
   extract_svy_t(f_m3_can, des_m3, "Model 3 (+labs) - Cancer")
 )
 print(as.data.frame(tbl_m3))
-write.csv(tbl_m3, "outputs/final_v5/01_model3_labs.csv", row.names = FALSE)
+write.csv(tbl_m3, "outputs/updated06/01_model3_labs.csv", row.names = FALSE)
 
 # 3. ISOTYPE BREAKDOWN (IgM vs Non-IgM, M2, MEC, Zero Peaks)
 # ------------------------------------------------------------------------------
@@ -193,7 +197,7 @@ tbl_iso <- bind_rows(
 ) %>% left_join(cnt_iso, by = c("cat" = "mg_iso")) %>%
   filter(grepl("MGIP|MS-MGUS", cat))
 print(as.data.frame(tbl_iso %>% dplyr::select(model, cat, n_cat, ev_all, ev_can, HR, CI_low, CI_high, p_t)))
-write.csv(tbl_iso, "outputs/final_v5/03_isotype_m2.csv", row.names = FALSE)
+write.csv(tbl_iso, "outputs/updated06/03_isotype_m2.csv", row.names = FALSE)
 
 # ------------------------------------------------------------------------------
 # 4. HYPOGAMMAGLOBULINEMIA TAIL CHECK IN ZERO PEAKS + SENSITIVITY
@@ -209,7 +213,7 @@ hypo_tbl <- df %>% filter(cc_m2) %>% group_by(mg5_group) %>%
     .groups = "drop"
   )
 print(as.data.frame(hypo_tbl))
-write.csv(hypo_tbl, "outputs/final_v5/04_hypogammaglobulinemia_by_group.csv", row.names = FALSE)
+write.csv(hypo_tbl, "outputs/updated06/04_hypogammaglobulinemia_by_group.csv", row.names = FALSE)
 
 des_nohypo <- subset(des_full, cc_m2 & any_low_ig == 0)
 f_nh_all   <- svycoxph(as.formula(paste0("Surv(fu_years_pos, death_all) ~ mg5_group + ", cov_m2)), design = des_nohypo)
@@ -219,7 +223,7 @@ tbl_nohypo <- bind_rows(
   extract_svy_t(f_nh_can, des_nohypo, "Excl. any low Ig (M2) - Cancer")
 )
 print(as.data.frame(tbl_nohypo))
-write.csv(tbl_nohypo, "outputs/final_v5/04b_excl_low_ig_m2.csv", row.names = FALSE)
+write.csv(tbl_nohypo, "outputs/updated06/04b_excl_low_ig_m2.csv", row.names = FALSE)
 
 # ------------------------------------------------------------------------------
 
@@ -365,7 +369,7 @@ res_cy <- lapply(c("1999-2000", "2001-2002", "2003-2004"), function(cy) {
   extract_08c(f_cy, paste("Cancer", cy), "^mg_group")
 }) %>% bind_rows()
 print(res_cy, width = Inf)
-write.csv(res_cy, "outputs/audit_v2/cycle_stratified_cancer.csv", row.names = FALSE)
+write.csv(res_cy, "outputs/updated06/cycle_stratified_cancer.csv", row.names = FALSE)
 
 # ==============================================================================
 # 10. PROPER SURVEY-DESIGN FINE-GRAY (svycoxph on finegray() expanded data)
@@ -383,7 +387,7 @@ fit_fg_svy <- svycoxph(
 )
 res_fg_svy <- extract_08c(fit_fg_svy, "Survey Fine-Gray Cancer (M2, Clean 5-grp)", "^mg5_group")
 print(res_fg_svy, width = Inf)
-write.csv(res_fg_svy, "outputs/audit_v2/survey_finegray_clean5.csv", row.names = FALSE)
+write.csv(res_fg_svy, "outputs/updated06/survey_finegray_clean5.csv", row.names = FALSE)
 
 # ==============================================================================
 # 11. MULTIPLE IMPUTATION (MICE, m = 20, Full N = 7,797)
@@ -401,18 +405,34 @@ dat_mi <- df %>%
     edu, smoking, bmi, diabetes, hypertension, base_cvd, base_cancer
   )
 
+# A factor represents masked strata in the imputation models. Keep the
+# original design fields for the completed-data analyses.
+dat_mi$stratum_mi <- factor(dat_mi$SDMVSTRA)
+dat_mi$cycle <- factor(dat_mi$cycle)
 pred_mat <- make.predictorMatrix(dat_mi)
-pred_mat[, c("SEQN", "SDMVPSU", "SDMVSTRA", "wt_mec_6yr", "fu_years_pos")] <- 0
+pred_mat[, c("SEQN", "SDMVPSU", "SDMVSTRA", "fu_years_pos")] <- 0
+pred_mat["stratum_mi",] <- 0
 pred_mat[c("SEQN", "SDMVPSU", "SDMVSTRA", "wt_mec_6yr", "fu_years_pos",
            "death_all", "death_cancer", "H0_all", "H0_can",
            "mg5_group", "RIDAGEYR", "sex", "race", "cycle"), ] <- 0
 
-set.seed(20261209)
-imp <- mice(dat_mi, m = 20, maxit = 10, predictorMatrix = pred_mat, printFlag = FALSE)
+# Cycle is fully determined by stratum. Retain cycle in the analysis only.
+stopifnot(all(rowSums(table(dat_mi$stratum_mi,dat_mi$cycle)>0)==1))
+pred_mat[,"cycle"] <- 0
+# Run the same methods with reproducible independent seeds for each chain.
+mi_worker <- function(j){
+  x <- mice::mice(dat_mi,m=1,maxit=10,predictorMatrix=pred_mat,seed=20261209+j,printFlag=FALSE)
+  list(data=mice::complete(x,1),predictors=x$predictorMatrix,events=x$loggedEvents)
+}
 
+cores_mi <- if(.Platform$OS.type=="windows")1L else as.integer(Sys.getenv("MGIP_CORES","1"))
+chains <- parallel::mclapply(1:20,mi_worker,mc.cores=cores_mi,mc.set.seed=FALSE)
+stopifnot(all(vapply(chains,function(x) !inherits(x,"try-error") && !anyNA(x$data),logical(1))))
+write.csv(chains[[1]]$predictors,"outputs/updated06/06_predictors.csv")
+writeLines(capture.output(print(lapply(chains,function(z) z$events))),"outputs/updated06/06_imputation_events.txt")
 pool_svycox <- function(outcome_var, label) {
   fits <- lapply(1:20, function(i) {
-    d_i <- complete(imp, i)
+    d_i <- chains[[i]]$data
     des_i <- svydesign(id = ~SDMVPSU, strata = ~SDMVSTRA, weights = ~wt_mec_6yr,
                        nest = TRUE, data = d_i)
     svycoxph(as.formula(paste0("Surv(fu_years_pos, ", outcome_var, ") ~ mg5_group + ", cov_m2)),
@@ -444,7 +464,7 @@ res_mice <- bind_rows(
   pool_svycox("death_cancer", "MICE m=20 Cancer M2 (N=7,797)")
 )
 print(res_mice, width = Inf)
-write.csv(res_mice, "outputs/audit_v2/mice_pooled_m2.csv", row.names = FALSE)
+write.csv(res_mice, "outputs/updated06/mice_pooled_m2.csv", row.names = FALSE)
 
 cat("\n=== ALL AUDIT FIXES COMPLETE ===\n")
 
@@ -471,7 +491,7 @@ tbl_zph <- tibble(
   df      = c(zph_all[, "df"],    zph_can[, "df"]),
   p_value = c(zph_all[, "p"],     zph_can[, "p"])
 )
-write.csv(tbl_zph, "outputs/final_v5/08c_schoenfeld_ph.csv", row.names = FALSE)
+write.csv(tbl_zph, "outputs/updated06/08c_schoenfeld_ph.csv", row.names = FALSE)
 
 # 8b. 5-year landmark (fu_years_pos > 5)
 des_lm5 <- subset(des_all, cc_m2 & fu_years_pos > 5)
@@ -517,7 +537,7 @@ tbl_sens_extra <- bind_rows(
   ext_svy(f_zs_c,  "^mg4_zs(MGIP|MS-MGUS)",    "Zero+SubLoQ ref: Cancer")
 )
 print(as.data.frame(tbl_sens_extra))
-write.csv(tbl_sens_extra, "outputs/final_v5/08_additional_table4_sensitivities.csv", row.names = FALSE)
+write.csv(tbl_sens_extra, "outputs/updated06/08_additional_table4_sensitivities.csv", row.names = FALSE)
 
 # 8g. Unified stabilized IPW (complete-case logistic model on MEC >=40y, c = 0.648) for BOTH All-cause and Cancer
 f_ipw_all_u <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mg5_group +", cov_m2)), design = des_ipw_sub)
@@ -528,7 +548,7 @@ tbl_ipw_u <- bind_rows(
 )
 cat("\nUnified Stabilized IPW (complete-case MEC >=40y, c=0.648, robust se):\n")
 print(as.data.frame(tbl_ipw_u))
-write.csv(tbl_ipw_u, "outputs/final_v5/04_ipw_selection_sensitivity.csv", row.names = FALSE)
+write.csv(tbl_ipw_u, "outputs/updated06/04_ipw_selection_sensitivity.csv", row.names = FALSE)
 
 # 8h. Interaction tests (sex x exposure, age_grp x exposure, FLC x exposure)
 f_int_sex <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ mg5_group * sex +",
@@ -554,7 +574,7 @@ tbl_int <- tibble(
   interaction = c("mg5_group:sex", "mg5_group:age_grp", "mg5_group:cycle", "mg3_i:flc_abn_renal_egfr_spline"),
   p_value     = c(p_int_sex, p_int_age, p_int_cyc, p_int_flc)
 )
-write.csv(tbl_int, "outputs/final_v5/08b_interaction_pvalues.csv", row.names = FALSE)
+write.csv(tbl_int, "outputs/updated06/08b_interaction_pvalues.csv", row.names = FALSE)
 
 # 8i. Oligoclonality (>=2 vs. 0-1 detected peaks, any concentration, Model 2)
 f_oligo <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ oligoclonal +", cov_m2)),
@@ -562,4 +582,4 @@ f_oligo <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_cancer) ~ oligocl
 tbl_oligo <- ext_svy(f_oligo, "^oligoclonal", "Oligoclonality (>=2 vs 0-1 detected peaks): Cancer")
 cat("\nOligoclonality (>=2 vs 0-1 detected peaks; Model 2, robust se, df = 44):\n")
 print(as.data.frame(tbl_oligo))
-write.csv(tbl_oligo, "outputs/final_v5/08d_oligoclonality_cancer.csv", row.names = FALSE)
+write.csv(tbl_oligo, "outputs/updated06/08d_oligoclonality_cancer.csv", row.names = FALSE)

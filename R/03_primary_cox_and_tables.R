@@ -7,7 +7,7 @@
 #           models with df = 44 t-based CIs), direct MS-MGUS vs. MGIP and
 #           CDC-negative contrasts, 7-category M-protein concentration models,
 #           and renal-adjusted FLC + eGFR + log(FLC sum) exploratory models.
-# Output:   outputs/final_v5/*.csv (consumed by R/07_generate_figures.R)
+# Output:   outputs/revision/*.csv (consumed by R/07_generate_figures.R)
 # ==============================================================================
 
 library(dplyr)
@@ -17,7 +17,7 @@ library(survival)
 library(splines)
 
 options(survey.lonely.psu = "adjust")
-dir.create("outputs/final_v5", recursive = TRUE, showWarnings = FALSE)
+dir.create("outputs/revision", recursive = TRUE, showWarnings = FALSE)
 
 df <- readRDS("data/analytic_full.rds")
 m2_df <- df %>% filter(cc_m2)
@@ -78,7 +78,7 @@ tbl_primary <- bind_rows(
   ext_svy(fit_oth_m2, "^mg5_group", "Other causes (M2)")
 )
 print(as.data.frame(tbl_primary))
-write.csv(tbl_primary, "outputs/final_v5/01_primary_outcomes_m2.csv", row.names = FALSE)
+write.csv(tbl_primary, "outputs/revision/01_primary_outcomes_m2.csv", row.names = FALSE)
 
 cnt_mg5 <- df %>%
   filter(cc_m2) %>%
@@ -92,7 +92,7 @@ cnt_mg5 <- df %>%
     .groups = "drop"
   )
 print(as.data.frame(cnt_mg5))
-write.csv(cnt_mg5, "outputs/final_v5/01b_counts_by_mg5_m2.csv", row.names = FALSE)
+write.csv(cnt_mg5, "outputs/revision/01b_counts_by_mg5_m2.csv", row.names = FALSE)
 
 # 0B. 7 NON-REFERENCE M-PROTEIN CONCENTRATION CATEGORIES (FIGURE 2B)
 cat("\n=== 0B. M-PROTEIN CONCENTRATION CATEGORIES (CANCER, MODEL 2) ===\n")
@@ -106,7 +106,7 @@ tbl_bins <- ext_svy(fit_bins, "^mprot_bins", "Cancer bins (M2)") %>%
   left_join(cnt_bins, by = c("cat" = "mprot_bins")) %>%
   select(cat, n_cat, ev_cat, HR, CI_low, CI_high, p_t, degf)
 print(as.data.frame(tbl_bins))
-write.csv(tbl_bins, "outputs/final_v5/04_concentration_bins_m2.csv", row.names = FALSE)
+write.csv(tbl_bins, "outputs/revision/04_concentration_bins_m2.csv", row.names = FALSE)
 
 # 1. WEIGHTED DEMOGRAPHIC TABLE 1 + WEIGHTED PREVALENCES WITH 95% CIs
 # ==============================================================================
@@ -143,9 +143,9 @@ p_bmi <- regTermTest(svyglm(bmi ~ mg5_group, design = des_m2), ~mg5_group)$p
 cat(sprintf("Design-based p-values -> Age: %.4g | BMI: %.4g\n", p_age, p_bmi))
 t1_cats <- bind_rows(t1_cat_list)
 print(as.data.frame(t1_cats))
-write.csv(t1_cats, "outputs/final_v5/01_table1_weighted_demographics.csv", row.names = FALSE)
+write.csv(t1_cats, "outputs/revision/01_table1_weighted_demographics.csv", row.names = FALSE)
 write.csv(left_join(as.data.frame(t1_age), as.data.frame(t1_bmi), by = "mg5_group"),
-          "outputs/final_v5/01b_table1_weighted_age_bmi.csv", row.names = FALSE)
+          "outputs/revision/01b_table1_weighted_age_bmi.csv", row.names = FALSE)
 
 cat("\n=== WEIGHTED PREVALENCES WITH 95% CIs (Analytic Cohort N = 7,797) ===\n")
 des_an <- update(des_an,
@@ -171,7 +171,7 @@ get_prev_by <- function(var_name) {
 }
 tbl_prev <- bind_rows(prev_ov, get_prev_by("age_grp"), get_prev_by("sex"), get_prev_by("race"))
 print(as.data.frame(tbl_prev))
-write.csv(tbl_prev, "outputs/final_v5/02_weighted_prevalences_ci.csv", row.names = FALSE)
+write.csv(tbl_prev, "outputs/revision/02_weighted_prevalences_ci.csv", row.names = FALSE)
 
 # ==============================================================================
 # 2. DIRECT CONTRAST MS-MGUS vs MGIP & PRESPECIFIED vs ALL CDC-NEGATIVE
@@ -187,7 +187,7 @@ direct_res <- bind_rows(
   ext_svy(svycoxph(as.formula(paste0("Surv(fu_years_pos, death_cancer) ~ mg3_cdc + ", cov_m2)), des_m2), "^mg3_cdc", "Cancer: vs All CDC-Negative")
 )
 print(as.data.frame(direct_res))
-write.csv(direct_res, "outputs/final_v5/03_direct_and_prespecified_contrasts.csv", row.names = FALSE)
+write.csv(direct_res, "outputs/revision/03_direct_and_prespecified_contrasts.csv", row.names = FALSE)
 
 
 
@@ -205,7 +205,7 @@ tbl_flc_rec <- bind_rows(
 )
 cat("\nFLC reconciliation (eGFR-adjusted, WITHOUT vs WITH log_flc_sum):\n")
 print(as.data.frame(tbl_flc_rec))
-write.csv(tbl_flc_rec, "outputs/final_v5/02_flc_egfr_reconciliation.csv", row.names = FALSE)
+write.csv(tbl_flc_rec, "outputs/revision/02_flc_egfr_reconciliation.csv", row.names = FALSE)
 
 
 # 4. AGE >=50y WEIGHTED PREVALENCE (COMPARABLE TO PROMISE/MGBB) & ALL-CAUSE CONCENTRATION BINS
@@ -225,7 +225,7 @@ cat("\n=== 5. ALL-CAUSE MORTALITY BY M-PROTEIN CONCENTRATION (MODEL 2) ===\n")
 f_ac_bin <- svycoxph(as.formula(paste("Surv(fu_years_pos, death_all) ~ mprot_bins +", cov_m2)), design = des_m2)
 tbl_ac_bins <- ext_svy(f_ac_bin, "^mprot_bins", "All-cause conc (M2)")
 print(as.data.frame(tbl_ac_bins))
-write.csv(tbl_ac_bins, "outputs/final_v5/04b_concentration_bins_allcause_m2.csv", row.names = FALSE)
+write.csv(tbl_ac_bins, "outputs/revision/04b_concentration_bins_allcause_m2.csv", row.names = FALSE)
 
 # 6. REVERSE KAPLAN-MEIER MEDIAN FOLLOW-UP & TABLE 1 UNWEIGHTED BIOMARKERS
 cat("\n=== 6. REVERSE KAPLAN-MEIER MEDIAN FOLLOW-UP & TABLE 1 UNWEIGHTED BIOMARKERS ===\n")
@@ -249,4 +249,4 @@ tbl_bio <- m2_df %>%
     .groups      = "drop"
   )
 print(as.data.frame(tbl_bio))
-write.csv(tbl_bio, "outputs/final_v5/01c_table1_unweighted_biomarkers.csv", row.names = FALSE)
+write.csv(tbl_bio, "outputs/revision/01c_table1_unweighted_biomarkers.csv", row.names = FALSE)

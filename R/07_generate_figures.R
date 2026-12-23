@@ -3,8 +3,8 @@
 #           All-Cause and Cancer Mortality in U.S. Adults (NHANES 1999-2004)
 # Script:   R/07_generate_figures.R
 # Purpose:  Generate all 5 final publication figures (300 DPI) in
-#           outputs/final_figures_v5/:
-#             - fig1_gformula_v5.png (Coherent Piecewise G-Formula + Risk Table)
+#           outputs/revision/:
+#             - fig1_gformula_v5.png (Standardized Risk + Risk Table)
 #             - fig2_forest_v5_main.png (Primary Cause-Specific & Concentration Forest)
 #             - fig3_spline_full_v5.png (Full-Range 0.015-10 g/L Spline; ZERO bars dropped)
 #             - figS1_observed_weighted_km_aj.png (Observed Weighted KM & Aalen-Johansen)
@@ -22,7 +22,7 @@ library(survival)
 library(splines)
 
 options(survey.lonely.psu = "adjust")
-dir.create("outputs/final_figures_v5", recursive = TRUE, showWarnings = FALSE)
+dir.create("outputs/revision", recursive = TRUE, showWarnings = FALSE)
 
 df <- readRDS("data/analytic_full.rds")
 m2_df <- df %>% filter(cc_m2)
@@ -35,7 +35,7 @@ des_m2  <- subset(des_all, cc_m2)
 dat_p1 <- df %>% filter(cc_m2, !is.na(mg3_prim))
 
 # Load pre-computed B=1,000 Rao-Wu G-formula curves from R/04_gformula_raowu_bootstrap.R
-gf <- readRDS("outputs/final_v5/gformula_curves_B1000.rds")
+gf <- readRDS("outputs/revision/gformula_curves_B1000.rds")
 t_all <- gf$t_all; lvls3 <- gf$lvls3; pt_v5 <- gf$pt_v5
 arr_a <- gf$arr_a; arr_c <- gf$arr_c; idx_y <- gf$idx_y
 
@@ -66,7 +66,7 @@ p1a <- ggplot(mk_df3(pt_v5$all, arr_a), aes(x = time, y = est, color = group, fi
   scale_fill_manual(values = pal3, name = NULL) +
   scale_linetype_manual(values = lt3, name = NULL) +
   scale_x_continuous(breaks = rt5, limits = c(0, 15), expand = c(0.04, 0.04)) +
-  labs(title = "A. All-Cause Mortality (Coherent Piecewise G-Formula)",
+  labs(title = "A. All-Cause Mortality (Standardized Risk)",
        x = "Follow-up Time (Years)", y = "Standardized Cumulative Incidence (%)") +
   theme_classic(base_size = 10) +
   theme(legend.position = "none", plot.title = element_text(face = "bold", size = 10),
@@ -116,7 +116,7 @@ p_risk <- ggplot(rdf3, aes(x = time, y = group, label = n_risk)) +
 gA <- ggplotGrob(p1a); gB <- ggplotGrob(p1b); gR <- ggplotGrob(p_risk)
 mwA <- grid::unit.pmax(gA$widths, gR$widths); gA$widths <- mwA; gR$widths <- mwA
 
-png("outputs/final_figures_v5/fig1_gformula_v5.png", width = 11.4, height = 6.2, units = "in", res = 300)
+png("outputs/revision/fig1_gformula_v5.png", width = 11.4, height = 6.2, units = "in", res = 300)
 grid.newpage()
 pushViewport(viewport(layout = grid.layout(3, 2, heights = unit(c(0.45, 4.3, 1.35), "inches"),
                                            widths = unit(c(6.0, 5.4), "inches"))))
@@ -171,7 +171,7 @@ ps1b <- ggplot(obs_can, aes(x = time, y = risk, color = group, linetype = group)
        x = "Follow-up Time (Years)", y = "Weighted Cancer CIF (%)") +
   theme_classic(base_size = 10) + theme(legend.position = "none", plot.title = element_text(face = "bold", size = 9.5))
 
-png("outputs/final_figures_v5/figS1_observed_weighted_km_aj.png", width = 10.8, height = 4.8, units = "in", res = 300)
+png("outputs/revision/figS1_observed_weighted_km_aj.png", width = 10.8, height = 4.8, units = "in", res = 300)
 grid.newpage()
 pushViewport(viewport(layout = grid.layout(2, 2, heights = unit(c(0.45, 4.35), "inches"))))
 pushViewport(viewport(layout.pos.row = 1, layout.pos.col = 1:2)); grid.draw(g_leg); popViewport()
@@ -180,10 +180,10 @@ pushViewport(viewport(layout.pos.row = 2, layout.pos.col = 2));   print(ps1b, ne
 dev.off()
 
 # 2. Figure 2 v5 (Clean Main Panels A & B) + Supplementary Figure S2 (Exploratory FLC)
-tbl_primary <- read.csv("outputs/final_v5/01_primary_outcomes_m2.csv")
-cnt_mg5     <- read.csv("outputs/final_v5/01b_counts_by_mg5_m2.csv")
-tbl_bins    <- read.csv("outputs/final_v5/04_concentration_bins_m2.csv")
-tbl_flc_v3  <- read.csv("outputs/final_v5/02_flc_egfr_reconciliation.csv")
+tbl_primary <- read.csv("outputs/revision/01_primary_outcomes_m2.csv")
+cnt_mg5     <- read.csv("outputs/revision/01b_counts_by_mg5_m2.csv")
+tbl_bins    <- read.csv("outputs/revision/04_concentration_bins_m2.csv")
+tbl_flc_v3  <- read.csv("outputs/revision/02_flc_egfr_reconciliation.csv")
 
 fmt_p   <- function(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
 cnt_map <- cnt_mg5 %>% mutate(grp = ifelse(as.character(mg5_group) == "MGUS", "MS-MGUS", as.character(mg5_group)))
@@ -249,7 +249,7 @@ p2_main <- ggplot(f2_main, aes(x = HR, y = label, color = grp)) +
         strip.text = element_text(face = "bold", hjust = 0, size = 9.0),
         panel.grid.major.x = element_line(color = "grey92", linewidth = 0.3))
 
-ggsave("outputs/final_figures_v5/fig2_forest_v5_main.png", p2_main, width = 10.6, height = 8.4, dpi = 300)
+ggsave("outputs/revision/fig2_forest_v5_main.png", p2_main, width = 10.6, height = 8.4, dpi = 300)
 
 cnt_flc <- df %>% filter(cc_m2, !is.na(mg_flc_pure), !is.na(egfr), !is.na(log_flc_sum)) %>%
   group_by(mg_flc_pure) %>% summarise(n_cat = n(), ev_can = sum(death_cancer), .groups = "drop")
@@ -280,13 +280,13 @@ pS2 <- ggplot(f2_c, aes(x = HR, y = label, color = grp)) +
   scale_color_manual(values = c("MGIP" = "#2B83BA", "MS-MGUS" = "#C0392B"), guide = "none") +
   scale_x_log10(breaks = c(0.5, 1.0, 2.0, 3.0), limits = c(0.40, 17.5)) +
   scale_y_discrete(expand = expansion(add = c(0.5, 0.9))) +
-  labs(title = sprintf("Exploratory Cancer Mortality by Renal-Adjusted FLC Ratio (+ eGFR Spline & log FLC Sum; P interaction = %.3f)", subset(read.csv("outputs/final_v5/08b_interaction_pvalues.csv"), interaction == "mg3_i:flc_abn_renal_egfr_spline")$p_value[1]),
+  labs(title = sprintf("Exploratory Cancer Mortality by Renal-Adjusted FLC Ratio (+ eGFR Spline & log FLC Sum; P interaction = %.3f)", subset(read.csv("outputs/updated06/08b_interaction_pvalues.csv"), interaction == "mg3_i:flc_abn_renal_egfr_spline")$p_value[1]),
        x = "Adjusted Hazard Ratio (95% t-based CI, df = 44; log scale)", y = NULL) +
   theme_classic(base_size = 9.8) +
   theme(plot.title = element_text(face = "bold", size = 9.3),
         panel.grid.major.x = element_line(color = "grey92", linewidth = 0.3))
 
-ggsave("outputs/final_figures_v5/figS2_exploratory_flc_v5.png", pS2, width = 10.4, height = 3.8, dpi = 300)
+ggsave("outputs/revision/figS2_exploratory_flc_v5.png", pS2, width = 10.4, height = 3.8, dpi = 300)
 
 
 
@@ -379,11 +379,11 @@ p_bot <- ggplot(hist_df, aes(x = log10(SSMSMAX))) +
 
 fig3 <- p_top / p_bot + plot_layout(heights = c(3.2, 1.0))
 
-dir.create("outputs/final_figures_v5", recursive = TRUE, showWarnings = FALSE)
-ggsave("outputs/final_figures_v5/fig3_spline_full_v5.png", fig3, width = 9.5, height = 6.0, dpi = 300)
-cat("Saved patched outputs/final_figures_v5/fig3_spline_full_v5.png (ZERO bars dropped).\n")
+dir.create("outputs/revision", recursive = TRUE, showWarnings = FALSE)
+ggsave("outputs/revision/fig3_spline_full_v5.png", fig3, width = 9.5, height = 6.0, dpi = 300)
+cat("Saved patched outputs/revision/fig3_spline_full_v5.png (ZERO bars dropped).\n")
 
 # ------------------------------------------------------------------------------
 
 
-cat("\nAll 5 final v5 figures saved in outputs/final_figures_v5/\n")
+cat("\nAll 5 final v5 figures saved in outputs/revision/\n")

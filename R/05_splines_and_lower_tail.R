@@ -241,3 +241,13 @@ cat("Alternative knots (0.10 & 0.50 g/L) predicted Cancer HRs:\n")
 print(tibble(conc = grid_x, HR = round(exp(lp_alt), 2), LCL = round(exp(lp_alt - tc44 * se_alt), 2), UCL = round(exp(lp_alt + tc44 * se_alt), 2)))
 
 
+
+# Evaluate at the requested concentrations, independently of plotting grid.
+dir.create("outputs/revision",showWarnings=FALSE,recursive=TRUE)
+k <- c("is_mpos","sp1","sp2","sp3")
+target <- c(.10,.20)
+L <- cbind(1,predict(ns_mat,newx=log10(target)))
+est <- drop(L%*%coef(f_sp_base)[k])
+se <- sqrt(diag(L%*%vcov(f_sp_base)[k,k]%*%t(L)))
+write.csv(data.frame(concentration=target,hr=exp(est),lo=exp(est-tc44*se),hi=exp(est+tc44*se)),
+    "outputs/revision/05_exact_points.csv",row.names=FALSE)
